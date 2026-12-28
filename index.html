@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>صوت من غير موسيقى</title>
+<meta name="description" content="شيل الموسيقى من أي أغنية وسيب صوت المغني بس. كله على جهازك.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ff8f7d,#2b0d1a);--ink:light-dark(#2b0d1a,#ffe9e3);--deep:light-dark(#2b0d1a,#ff8f7d);--on:light-dark(#fff,#2b0d1a);--voice:light-dark(#fff,#ffe9e3);--music:light-dark(#c9523f,#7c2f3a);--soft:light-dark(#ffb3a5,#43182a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{min-height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Alexandria,"Segoe UI",Tahoma,sans-serif;overflow-x:clip}
+main{max-width:860px;margin:auto;padding:clamp(24px,6vw,56px) max(16px,4vw)}
+h1{font-size:clamp(32px,8vw,52px);line-height:1.2;font-weight:700;margin:0 0 8px}
+p{margin:0;max-width:60ch}
+button,.pick{font:inherit;font-weight:600;min-height:52px;padding:10px 22px;border-radius:14px;border:2px solid var(--deep);background:none;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px}
+.main{background:var(--deep);color:var(--on)}
+button:focus-visible,.wave:focus-visible,input:focus-visible+.pick{outline:3px solid var(--voice);outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:12px}.row>*{flex:1 1 200px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;600;700&display=swap">
+</head><body><main>
+<h1>صوت من غير موسيقى</h1>
+<p>اختار أغنية، وهيفضل منها صوت المغني بس.</p>
+
+<style>
+.wave{display:block;width:calc(100% + 2*max(16px,4vw));margin:26px calc(-1*max(16px,4vw));height:clamp(190px,36vh,300px);touch-action:pan-y}
+.wave.on{cursor:pointer}
+.info{display:flex;justify-content:space-between;gap:12px;margin:-8px 0 18px;font-weight:600}
+#name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#time{flex:none;direction:ltr;font-variant-numeric:tabular-nums}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+.pick{width:100%;min-height:64px;font-size:18px}
+section{display:grid;gap:14px}
+.bar{height:14px;border-radius:7px;background:var(--soft);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--deep);transition:width .3s}
+.modes{display:flex;background:var(--soft);border-radius:16px;padding:5px}.modes button{flex:1;border:0;min-height:46px;padding:6px 4px;border-radius:12px}.modes [aria-pressed=true]{background:var(--deep);color:var(--on)}
+#err{background:var(--deep);color:var(--on);padding:14px 16px;border-radius:14px;margin-top:16px;max-width:none}
+.note{margin-top:28px;font-size:14px}
+</style>
+<svg class="wave" id="wave" role="slider" aria-label="مكان التشغيل" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" dir="ltr"></svg>
+<div class="info" id="info" hidden><span id="name"></span><span id="time"></span></div>
+
+<section id="s-pick"><input type="file" id="file" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.wav,.flac,.ogg,.aac,.opus"><label class="pick main" for="file">اختار أغنية من جهازك</label></section>
+<section id="s-ready" hidden>
+<div class="row"><button class="main" id="all">شيل الموسيقى</button><button id="try">جرّب أول 30 ثانية</button></div>
+<button id="other">اختار أغنية تانية</button></section>
+<section id="s-work" hidden><div aria-live="polite" id="stat"></div><div class="bar"><i id="fill"></i></div>
+<p>سيب الصفحة مفتوحة والشاشة منورة لحد ما يخلص.</p><button id="stop">إلغاء</button></section>
+<section id="s-done" hidden>
+<div class="modes" id="modes"><button data-m="voice" aria-pressed="true">الصوت بس</button><button data-m="music" aria-pressed="false">الموسيقى بس</button><button data-m="mix" aria-pressed="false">الأصل</button></div>
+<button class="main" id="play">تشغيل</button>
+<button id="mp3" hidden>حفظ MP3</button>
+<div class="row"><button id="full" hidden>كمّل الأغنية كلها</button><button id="again">أغنية تانية</button></div></section>
+<p id="err" role="alert" hidden></p>
+<p class="note">الأغنية بتتعالج على جهازك ومبتترفعش على أي سيرفر. أول مرة بينزل ملف حوالي 36 ميجا. الحد الأقصى 10 دقايق للأغنية.</p>
+<audio id="au" preload="auto"></audio>
+</main>
+<script type="module">
+import { SEG } from './engine.js';
+const $ = id => document.getElementById(id), SR = 44100, MAX = 600, au = $('au');
+const HOPS = Math.floor(SEG * .75), PAD = SEG - HOPS;
+let mix = null, voice = null, len = 0, short = false, mode = 'voice', urls = {}, job = 0, pool = [], files = null, lock = null, title = '';
+
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const show = s => { for (const k of ['pick', 'ready', 'work', 'done']) $('s-' + k).hidden = k !== s; };
+const fail = m => { $('err').textContent = m; $('err').hidden = !m; };
+
+/* ---------- waveform: music behind, voice in front ---------- */
+let peaks = null, live = 0;
+const BARS = 90;
+function measure(upTo = len) {
+  if (!mix) { peaks = null; return; }
+  const size = len / BARS, p = [];
+  for (let b = 0; b < BARS; b++) {
+    let m = 0, v = 0; const a = Math.floor(b * size), e = Math.floor((b + 1) * size), st = Math.max(1, Math.floor(size / 400)); let n = 0;
+    for (let i = a; i < e; i += st) { m += mix[0][i] ** 2; if (voice && i < upTo) v += voice[0][i] ** 2; n++; }
+    p.push([Math.sqrt(m / n), Math.sqrt(v / n)]);
+  }
+  const top = Math.max(1e-4, ...p.map(x => x[0]));
+  peaks = p.map(x => [Math.min(1, x[0] / top), Math.min(1, x[1] / top)]);
+  live = upTo / len;
+}
+function draw() {
+  const el = $('wave'), w = el.clientWidth, h = el.clientHeight, step = w / BARS, bw = Math.max(2, step * .62);
+  const pos = voice && au.duration ? au.currentTime / au.duration : 0;
+  const demo = i => { const e = .35 + .3 * Math.sin(i * .21) + .25 * Math.sin(i * .077 + 1); return [Math.max(.12, e + .16 * Math.sin(i * 1.7)), Math.max(.04, .5 * Math.max(0, Math.sin(i * .13)) * (.7 + .3 * Math.sin(i * 1.1)))]; };
+  let s = '';
+  for (let i = 0; i < BARS; i++) {
+    const [m, v] = peaks ? peaks[i] : demo(i), x = i * step + (step - bw) / 2;
+    const bar = (a, c, o) => { const H = Math.max(3, a * h * .94); return `<rect x="${x.toFixed(1)}" y="${((h - H) / 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${H.toFixed(1)}" rx="${(bw / 2).toFixed(1)}" fill="var(--${c})" opacity="${o}"/>`; };
+    const gone = peaks && voice && i / BARS < live && mode === 'voice' && !$('s-done').hidden;
+    s += bar(m, 'music', gone ? .28 : mode === 'music' && voice ? 1 : .9);
+    if (!peaks || voice) s += bar(v, 'voice', mode === 'music' && peaks ? .15 : 1);
+  }
+  if (pos) s += `<rect x="${(pos * w - 1.5).toFixed(1)}" y="0" width="3" height="${h}" fill="var(--deep)"/>`;
+  el.innerHTML = s;
+}
+const seen = new ResizeObserver(draw); seen.observe($('wave'));
+
+/* ---------- loading a song ---------- */
+async function open(f) {
+  if (!f) return;
+  reset(); fail(''); title = f.name.replace(/\.[^.]+$/, '');
+  $('name').textContent = 'بفتح الملف…'; $('time').textContent = ''; $('info').hidden = false;
+  const me = ++job;
+  try {
+    const raw = await f.arrayBuffer(), ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 1, SR);
+    const b = await new Promise((y, n) => { const p = ctx.decodeAudioData(raw, y, n); p?.catch?.(n); });
+    if (me !== job) return;
+    const n = Math.min(b.length, MAX * SR), L = b.getChannelData(0).slice(0, n), R = b.numberOfChannels > 1 ? b.getChannelData(1).slice(0, n) : L;
+    if (n < SR) throw 0;
+    song = [L, R]; mix = song; len = n; measure();
+    $('name').textContent = title; $('time').textContent = mmss(n / SR);
+    if (b.length > n) fail('الأغنية أطول من 10 دقايق، فهشتغل على أول 10 دقايق بس.');
+    $('try').hidden = n < 40 * SR; show('ready'); draw();
+  } catch { if (me === job) { $('info').hidden = true; show('pick'); fail('مقدرتش أقرا الملف ده. جرّب ملف MP3 أو M4A أو WAV.'); } }
+}
+let song = null;
+function reset() {
+  job++; kill(); au.pause(); au.removeAttribute('src'); for (const u of Object.values(urls)) URL.revokeObjectURL(u.url);
+  urls = {}; mix = voice = song = peaks = null; mode = 'voice'; $('file').value = ''; $('info').hidden = true; show('pick'); draw();
+}
+$('file').onchange = e => open(e.target.files[0]);
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); if ($('s-work').hidden) open(e.dataTransfer.files[0]); });
+$('other').onclick = $('again').onclick = () => { fail(''); reset(); };
+
+/* ---------- separation ---------- */
+function kill() { pool.forEach(w => w.terminate()); pool = []; lock?.release?.().catch(() => {}); lock = null; }
+async function grab(url, size, tick) {
+  const r = await fetch(url); if (!r.ok) throw Error('fetch');
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; tick(Math.min(n, size)); }
+  return new Blob(parts).arrayBuffer();
+}
+const SIZE = { wasm: 14848852, model: 21457534 };
+async function assets() {
+  if (files) return files;
+  const got = { wasm: 0, model: 0 }, sum = SIZE.wasm + SIZE.model;
+  const t = k => n => { got[k] = n; const p = (got.wasm + got.model) / sum; $('fill').style.width = p * 100 + '%'; $('stat').textContent = `بنزّل أداة العزل: ${Math.round((got.wasm + got.model) / 1e6)} من ${Math.round(sum / 1e6)} ميجا`; };
+  const [wasm, model] = await Promise.all([grab('./ort.wasm', SIZE.wasm, t('wasm')), grab('./model.onnx', SIZE.model, t('model'))]);
+  return files = { wasm, model };
+}
+function size() {
+  const cores = navigator.hardwareConcurrency || 4, phone = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  let n = phone ? Math.min(2, cores) : Math.min(4, Math.max(1, Math.floor(cores / 2)));
+  if ((navigator.deviceMemory || 8) < 4) n = 1;
+  try { if (localStorage.getItem('sep-busy')) n = 1; } catch {}   // the last run never finished: go lighter
+  return n;
+}
+const busy = on => { try { on ? localStorage.setItem('sep-busy', '1') : localStorage.removeItem('sep-busy'); } catch {} };
+
+async function start(trial) {
+  const me = ++job; fail(''); au.pause(); show('work'); $('fill').style.width = 0; $('stat').textContent = 'بجهّز…';
+  for (const u of Object.values(urls)) URL.revokeObjectURL(u.url); urls = {}; au.removeAttribute('src');
+  short = trial; len = trial ? Math.min(30 * SR, song[0].length) : song[0].length; mode = 'voice';
+  mix = [song[0].subarray(0, len), song[1].subarray(0, len)]; voice = null; measure(); draw();
+  $('time').textContent = mmss(len / SR);
+  navigator.wakeLock?.request('screen').then(l => me === job ? lock = l : l.release()).catch(() => {});
+  try {
+    const a = await assets(); if (me !== job) return;
+    const n = size(); busy(true);
+    await separate(a, n, me); if (me !== job) return;
+    busy(false); kill(); finish();
+  } catch (e) {
+    if (me !== job) return;
+    busy(false); kill(); voice = null; measure(); show('ready'); draw(); console.error(e);
+    fail(e?.message === 'fetch' || e instanceof TypeError ? 'أداة العزل منزلتش. اتأكد من النت وجرّب تاني.' : 'الجهاز مقدرش يكمّل، غالبًا الذاكرة مش كفاية. اقفل التطبيقات التانية وجرّب، أو جرّب من كمبيوتر.');
+  }
+}
+function separate(a, count, me) {
+  const total = Math.ceil((len + PAD) / HOPS), V = [new Float32Array(len), new Float32Array(len)], W = new Float32Array(SEG);
+  // Neighbouring segments cross-fade: the ramps add up to one.
+  for (let i = 0; i < SEG; i++) W[i] = Math.min(1, (i + .5) / PAD, (SEG - i - .5) / PAD);
+  voice = V;
+  const queue = Array.from({ length: total }, (_, i) => i), done = new Uint8Array(total);
+  let finished = 0, t0 = 0, first = 0, alive = 0;
+  $('stat').textContent = 'بشغّل أداة العزل…'; $('fill').style.width = 0;
+  return new Promise((ok, no) => {
+    const put = (i, L, R) => {
+      const s = i * HOPS - PAD;
+      if (L) for (let k = Math.max(0, -s), e = Math.min(SEG, len - s); k < e; k++) { V[0][s + k] += L[k] * W[k]; V[1][s + k] += R[k] * W[k]; }
+      done[i] = 1; finished++; while (done[first]) first++;
+      const p = finished / total, left = (performance.now() - t0) / finished * (total - finished) / 1000;
+      $('fill').style.width = p * 100 + '%';
+      $('stat').textContent = `بشيل الموسيقى: ${Math.round(p * 100)}%` + (finished > count && left > 3 ? ` · فاضل حوالي ${left < 60 ? Math.ceil(left / 5) * 5 + ' ثانية' : mmss(left) + ' دقيقة'}` : '');
+      measure(Math.min(len, Math.max(0, first * HOPS - PAD))); draw();
+      if (finished === total) ok();
+    };
+    const feed = w => {
+      while (queue.length) {
+        const i = queue.shift(), s = i * HOPS - PAD, L = new Float32Array(SEG), R = new Float32Array(SEG), a0 = Math.max(0, s), e = Math.min(len, s + SEG);
+        L.set(mix[0].subarray(a0, e), a0 - s); R.set(mix[1].subarray(a0, e), a0 - s);
+        let q = 0; for (let k = 0; k < SEG; k += 16) q = Math.max(q, Math.abs(L[k]), Math.abs(R[k]));
+        if (q < 1e-4) { put(i); continue; }                       // silence
+        w.cur = i; w.postMessage({ i, L, R }, [L.buffer, R.buffer]); return;
+      }
+      w.cur = -1;
+    };
+    const add = () => {
+      const w = new Worker('./worker.js', { type: 'module' }); pool.push(w); alive++; w.cur = -1;
+      const dead = m => {
+        if (w.gone || me !== job) return; w.gone = true; w.terminate(); alive--;
+        if (w.cur >= 0) queue.unshift(w.cur);
+        if (!alive) no(Error(m)); else pool.filter(x => !x.gone && x.up && x.cur < 0).forEach(feed);
+      };
+      w.onerror = e => dead(e.message || 'worker');
+      w.onmessage = ({ data: d }) => {
+        if (me !== job) return;
+        if (d.error) return dead(d.error);
+        if (d.ready) { w.up = true; t0 ||= performance.now(); return feed(w); }
+        put(d.i, d.L, d.R); feed(w);
+      };
+      w.postMessage({ wasm: a.wasm, model: a.model });
+    };
+    for (let k = 0; k < count; k++) add();
+  });
+}
+$('all').onclick = $('full').onclick = () => start(false);
+$('try').onclick = () => start(true);
+$('stop').onclick = () => { job++; busy(false); kill(); voice = null; mix = song; len = song[0].length; measure(); $('time').textContent = mmss(len / SR); show('ready'); draw(); };
+
+/* ---------- listening and saving ---------- */
+const sample = (m, c, i) => m === 'voice' ? voice[c][i] : m === 'mix' ? mix[c][i] : mix[c][i] - voice[c][i];
+function pcm(m) {
+  const o = new Int16Array(len * 2);
+  for (let i = 0; i < len; i++) for (let c = 0; c < 2; c++) o[2 * i + c] = Math.max(-1, Math.min(1, sample(m, c, i))) * 32767;
+  return o;
+}
+function wavFile(m) {
+  if (urls[m]) return urls[m];
+  const d = pcm(m), h = new DataView(new ArrayBuffer(44)), t = (o, s) => [...s].forEach((c, i) => h.setUint8(o + i, c.charCodeAt(0)));
+  t(0, 'RIFF'); h.setUint32(4, 36 + d.byteLength, true); t(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 2, true);
+  h.setUint32(24, SR, true); h.setUint32(28, SR * 4, true); h.setUint16(32, 4, true); h.setUint16(34, 16, true); t(36, 'data'); h.setUint32(40, d.byteLength, true);
+  const blob = new Blob([h, d], { type: 'audio/wav' });
+  return urls[m] = { blob, url: URL.createObjectURL(blob) };
+}
+function finish() {
+  measure(); $('full').hidden = !(short && song[0].length > len); show('done'); pick('voice');
+}
+function pick(m) {
+  const at = au.currentTime || 0, on = !au.paused; mode = m;
+  $('modes').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
+  au.src = wavFile(m).url; au.load();
+  au.onloadedmetadata = () => { if (at) au.currentTime = Math.min(at, au.duration); draw(); };
+  if (on) au.play().catch(() => {});
+  draw();
+}
+$('modes').onclick = e => { const m = e.target.dataset.m; if (m && m !== mode) pick(m); };
+$('play').onclick = () => au.paused ? au.play().catch(() => fail('المتصفح رفض التشغيل. دوس تشغيل تاني.')) : au.pause();
+au.onplay = () => $('play').textContent = 'إيقاف مؤقت';
+au.onpause = au.onended = () => $('play').textContent = 'تشغيل';
+au.ontimeupdate = () => { if ($('s-done').hidden) return; $('time').textContent = `${mmss(au.currentTime)} / ${mmss(len / SR)}`; $('wave').setAttribute('aria-valuenow', Math.round(au.currentTime / au.duration * 100) || 0); draw(); };
+$('wave').onclick = e => { if ($('s-done').hidden || !au.duration) return; const r = $('wave').getBoundingClientRect(); au.currentTime = (e.clientX - r.left) / r.width * au.duration; };
+new MutationObserver(() => { const on = !$('s-done').hidden; $('wave').classList.toggle('on', on); $('wave').tabIndex = on ? 0 : -1; }).observe($('s-done'), { attributes: true });
+$('wave').onkeydown = e => { const d = { ArrowRight: 5, ArrowLeft: -5 }[e.key]; if (d && !$('s-done').hidden) { e.preventDefault(); au.currentTime = Math.max(0, au.currentTime + d); } };
+
+let lame = null;
+const encoder = () => lame ||= new Promise((y, n) => { const s = document.createElement('script'); s.src = './lame.js'; s.onload = y; s.onerror = n; document.head.append(s); });
+async function mp3File(m, tick) {
+  await encoder();
+  const enc = new lamejs.Mp3Encoder(2, SR, 192), out = [], B = 1152, L = new Int16Array(B), R = new Int16Array(B); let last = performance.now();
+  for (let s = 0; s < len; s += B) {
+    const n = Math.min(B, len - s);
+    for (let i = 0; i < n; i++) { L[i] = Math.max(-1, Math.min(1, sample(m, 0, s + i))) * 32767; R[i] = Math.max(-1, Math.min(1, sample(m, 1, s + i))) * 32767; }
+    const b = enc.encodeBuffer(L.subarray(0, n), R.subarray(0, n)); if (b.length) out.push(new Uint8Array(b));
+    if (performance.now() - last > 60) { tick(s / len); await new Promise(r => setTimeout(r)); last = performance.now(); }
+  }
+  const b = enc.flush(); if (b.length) out.push(new Uint8Array(b));
+  return new Blob(out, { type: 'audio/mpeg' });
+}
+const LABEL = { voice: 'صوت بس', music: 'موسيقى بس', mix: 'الأصل' }, mp3s = new WeakMap();
+function download(name, blob) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+async function save() {
+  const b = $('mp3'), m = mode; fail(''); b.disabled = true;
+  try {
+    const key = wavFile(m), blob = mp3s.get(key) || await mp3File(m, p => b.textContent = `بجهّز MP3: ${Math.round(p * 100)}%`);
+    mp3s.set(key, blob);
+    download(`${title.replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80)} - ${LABEL[m]}.mp3`, blob);
+  } catch (e) {
+    console.error(e); fail('الملف متحفظش. جرّب تاني.');
+  }
+  b.textContent = 'حفظ MP3'; b.disabled = false;
+}
+$('mp3').onclick = save;
+$('mp3').hidden = false;
+draw();
+</script></body></html>
